@@ -1,7 +1,8 @@
 (ns ogres.app.provider.shortcut
   (:require [ogres.app.hooks :as hooks]
             [ogres.app.vec :as vec :refer [Vec2]]
-            [uix.core :refer [defui]]))
+            [uix.core :as uix :refer [defui]]
+            ["./pinch.js" :refer [listenForPinch]]))
 
 (defn ^:private allowed? [event]
   (let [element (.-target event)]
@@ -52,6 +53,12 @@
 
 (defui listeners []
   (let [dispatch (hooks/use-dispatch)]
+
+    (uix/use-effect
+     (fn []
+       (listenForPinch
+        (fn [x y delta]
+          (dispatch :camera/zoom-delta x y delta true)))) [dispatch])
 
     ;; Zoom the camera in and out with the mousewheel or trackpad.
     (hooks/use-event-listener "wheel"
