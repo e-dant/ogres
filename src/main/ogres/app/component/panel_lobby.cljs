@@ -203,7 +203,7 @@
             ($ :.session-room
               ($ :input.text-ghost.session-code
                 {:type "text" :value room-code :readOnly true})
-              (let [url (.. js/window -location -origin)]
+              (let [url (.-href (js/URL. "./" (.. js/window -location -href)))]
                 ($ :.form-notice
                   "Players can join your room by going to "
                   ($ :a {:href url :target "_blank"} url)

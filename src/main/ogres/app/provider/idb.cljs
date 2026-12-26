@@ -14,11 +14,6 @@
     (.click anchor)
     (.remove anchor)))
 
-(defn ^:private update-values [f object]
-  (js/Object.fromEntries
-   (.map (js/Object.entries object)
-         (fn [[k v]] #js [k (f v)]))))
-
 (defn ^:private upgrade
   "Responds to the 'upgradeneeded' event triggered when opening a
    new connection to the IndexedDB store by initializing the
@@ -76,24 +71,24 @@
         stores (.map stores (fn [store] (marshal-store idb store)))]
     (.then (js/Promise.all stores) js/Object.fromEntries)))
 
-(defn ^:private unmarshal-value [value]
-  (if (instance? js/Uint8Array. value)
-    (js/Blob. #js [value] #js {"type" "image/jpeg"})
-    value))
+;; WebKit can reject Blob writes, particularly in private browsing. Convert
+;; before opening the transaction so it stays active when we issue the puts.
+;; Backups already use byte arrays, and old Blob records remain readable.
+(defn ^:private store-image [record]
+  (let [blob (.-data record)]
+    (if (instance? js/Blob blob)
+      (.then (.arrayBuffer blob)
+             (fn [buf]
+               #js {"checksum" (aget record "checksum")
+                    "type" (.-type blob)
+                    "data" (js/Uint8Array. buf)}))
+      record)))
 
-(defn ^:private unmarshal
-  "Returns a Promise which resolves with the given database object
-   whose records have been converted into types appropriate for
-   storing in IndexedDB.
-   ```
-   (let [db #js {\"app\" #js [] \"images\" #js []}]
-     (.then (unmarshal db)
-            (fn [db]
-              (js/console.log db))))
-   ```"
-  [object]
-  (->> (update-values (fn [xs] (.map xs (fn [x] (update-values unmarshal-value x)))) object)
-       (js/Promise.resolve)))
+(defn ^:private read-image [record]
+  (when (and record (instance? js/Uint8Array (.-data record)))
+    (set! (.-data record)
+          (js/Blob. #js [(.-data record)] #js {"type" (or (.-type record) "image/jpeg")})))
+  record)
 
 (defn ^:private replace-store
   "Removes all records from the given object store and replaces them
@@ -144,7 +139,6 @@
        (fn [file]
          (js-await [idb req]
            (-> (MessagePack/decodeAsync (.stream file))
-               (.then unmarshal)
                (.then (fn [db] (js/Promise.all (.map (js/Object.entries db) (fn [store] (replace-store idb store))))))
                (.then (fn [] (.. js/window -location reload)))
                (.catch js/console.error)))) [req]))))
@@ -174,14 +168,16 @@
      (fn [key]
        (js-await [idb req]
          (js/Promise.
-          (fn [resolve]
+          (fn [resolve reject]
             (let [tx (.transaction idb #js [table] "readonly")
                   st (.objectStore tx table)
                   on-success
                   (fn [event]
                     (let [result (.. event -target -result)]
-                      (resolve result)))]
-              (.addEventListener (.get st key) "success" on-success)))))) [table req])))
+                      (resolve (if (= table "images") (read-image result) result))))]
+              (let [request (.get st key)]
+                (.addEventListener request "success" on-success)
+                (.addEventListener request "error" reject))))))) [table req])))
 
 (defn use-writer
   "Returns a function which, when called with an operation name and a
@@ -199,13 +195,17 @@
   (let [req (uix/use-context context)]
     (uix/use-callback
      (fn [op records]
-       (js-await [idb req]
-         (js/Promise.
-          (fn [resolve]
-            (let [tx (.transaction idb #js [table] "readwrite")
-                  st (.objectStore tx table)
-                  op (aget st (name op))]
-              (.addEventListener tx "complete" resolve)
-              (doseq [record records]
-                (.call op st record))
-              (.commit tx)))))) [table req])))
+       (let [values (if (and (= table "images") (not= op :delete))
+                      (js/Promise.all (into-array (map store-image records)))
+                      (js/Promise.resolve records))]
+         (js-await [idb req]
+           (js-await [values values]
+             (js/Promise.
+              (fn [resolve reject]
+                (let [tx (.transaction idb #js [table] "readwrite")
+                      st (.objectStore tx table)
+                      method (aget st (name op))]
+                  (.addEventListener tx "complete" resolve)
+                  (.addEventListener tx "abort" (fn [] (reject (.-error tx))))
+                  (doseq [record values]
+                    (.call method st record))))))))) [table req])))

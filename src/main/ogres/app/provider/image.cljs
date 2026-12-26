@@ -165,9 +165,12 @@
     (events/use-subscribe :image/cache
       (uix/use-callback
        (fn [image]
-         (-> (create-hash image)
-             (.then (fn [hash] (write :put [#js {"checksum" hash "data" image}]) hash))
-             (.then (fn [hash] (set-url (fn [urls] (assoc urls hash (js/URL.createObjectURL image)))))))) [write]))
+         (.then (create-hash image)
+                (fn [hash]
+                  ;; Rendering a received map must not depend on disk space.
+                  (set-url (fn [urls] (assoc urls hash (js/URL.createObjectURL image))))
+                  (.catch (write :put [#js {"checksum" hash "data" image}])
+                          js/console.warn)))) [write]))
     (events/use-subscribe :image/change-thumbnail
       (uix/use-callback
        (fn [hash [ax ay bx by :as rect]]

@@ -143,7 +143,7 @@
       (publish :image/cache data))))
 
 (defui listeners []
-  (let [[socket set-socket] (uix/use-state nil)
+  (let [active (uix/use-memo #(atom nil) [])
         dispatch (hooks/use-dispatch)
         publish  (hooks/use-publish)
         images   (idb/use-reader "images")
@@ -151,10 +151,11 @@
         on-send-text
         (uix/use-callback
          (fn [message]
-           (if (and (some? socket) (= (.-readyState socket) 1))
-             (let [user (ds/entity @conn [:db/ident :user])
-                   data (merge {:time (js/Date.now) :src (:user/uuid user)} message)]
-               (.send socket (transit/write writer data))))) [socket conn])
+           (when-let [socket @active]
+             (when (= (.-readyState socket) 1)
+               (let [user (ds/entity @conn [:db/ident :user])
+                     data (merge {:time (js/Date.now) :src (:user/uuid user)} message)]
+                 (.send socket (transit/write writer data)))))) [active conn])
         on-send-binary
         (uix/use-callback
          (fn [message]
@@ -163,17 +164,46 @@
                        #js {}
                        #js {"time" (js/Date.now) "src" (str (:user/uuid user))}
                        message)]
-             (.send socket (MessagePack/encode data)))) [socket conn])
-        on-status-change
+             (when-let [socket @active]
+               (when (= (.-readyState socket) 1)
+                 (.send socket (MessagePack/encode data)))))) [active conn])
+        ;; Install listeners synchronously. A fast server can deliver the
+        ;; initial scene before React runs an effect for a new socket.
+        connect
         (uix/use-callback
-         (fn [event]
-           (let [state (.. event -target -readyState)]
-             (dispatch :session/change-status state))) [dispatch])]
+         (fn [url player?]
+           (let [socket (js/WebSocket. url)
+                 timeout (when player?
+                           (js/setTimeout #(.close socket) 30000))]
+             (when-let [previous @active] (.close previous))
+             (reset! active socket)
+             (.addEventListener socket "close"
+               (fn []
+                 (js/clearTimeout timeout)
+                 (when (identical? socket @active)
+                   (reset! active nil)
+                   (dispatch :session/change-status 3))))
+             (.addEventListener socket "message"
+               (fn [event]
+                 (when (identical? socket @active)
+                   (if (string? (.-data event))
+                     (let [message (transit/read reader (.-data event))]
+                       (on-receive-text message conn publish images on-send-text on-send-binary)
+                       ;; A joined acknowledgement alone cannot render a scene.
+                       (when (= :datoms (:type message)) (js/clearTimeout timeout)))
+                     (-> (.arrayBuffer (.-data event))
+                         (.then (fn [data] (MessagePack/decode data)))
+                         (.then (fn [data]
+                                  (when (identical? socket @active)
+                                    (on-receive-binary data conn publish)))))))))))
+         [active conn dispatch publish images on-send-text on-send-binary])]
 
-    ;; Listen to changes to the state of the WebSocket connection.
-    (hooks/use-event-listener socket "open"  on-status-change)
-    (hooks/use-event-listener socket "close" on-status-change)
-    (hooks/use-event-listener socket "error" on-status-change)
+    (uix/use-effect
+     (fn []
+       (fn []
+         (when-let [socket @active]
+           (reset! active nil)
+           (.close socket)))) [active])
 
     ;; Periodically attempt to re-establish closed connections.
     (hooks/use-interval
@@ -189,33 +219,24 @@
     (hooks/use-subscribe :session/request
       (uix/use-callback
        (fn []
-         (let [host (ds/entity @conn [:db/ident :user])
-               conn (js/WebSocket.
-                     (if (:session/last-room host)
-                       (str SOCKET-URL "?host=" (:session/last-room host))
-                       SOCKET-URL))]
-           (set-socket conn))) [conn]))
+         (let [host (ds/entity @conn [:db/ident :user])]
+           (connect (if (:session/last-room host)
+                      (str SOCKET-URL "?host=" (:session/last-room host))
+                      SOCKET-URL) false))) [conn connect]))
 
-    ;; Subscribe to requests to join the session, creating a WebSocket
-    ;; connection object.
     (hooks/use-subscribe :session/join
       (uix/use-callback
        (fn []
-         (let [search (.. js/window -location -search)
-               params (js/URLSearchParams. search)
-               room   (.get params "join")]
-           (if (some? room)
-             (let [conn (js/WebSocket. (str SOCKET-URL "?join=" room))]
-               (set-socket conn))))) []))
+         (let [params (js/URLSearchParams. (.. js/window -location -search))]
+           (when-let [room (.get params "join")]
+             (connect (str SOCKET-URL "?join=" (js/encodeURIComponent (.trim room))) true)))) [connect]))
 
-    ;; Subscribe to an intentional action to close the session, calling
-    ;; `close` on the WebSocket object.
     (hooks/use-subscribe :session/close
       (uix/use-callback
        (fn []
-         (when (some? socket)
-           (.close socket)
-           (set-socket nil))) [socket]))
+         (when-let [socket @active]
+           (reset! active nil)
+           (.close socket))) [active]))
 
     (hooks/use-subscribe :image/create
       (uix/use-callback
@@ -265,19 +286,6 @@
          (fn [x y]
            (let [data {:name :cursor/moved :coord [x y]}]
              (on-send-text {:type :event :data data}))) 66) [on-send-text]))
-
-    ;; Listen to the "message" event on the WebSocket object and forward the
-    ;; event details to the appropriate handler.
-    (hooks/use-event-listener socket "message"
-      (uix/use-callback
-       (fn [event]
-         (if (string? (.-data event))
-           (-> (transit/read reader (.-data event))
-               (on-receive-text conn publish images on-send-text on-send-binary))
-           (-> (.arrayBuffer (.-data event))
-               (.then (fn [data] (MessagePack/decode data)))
-               (.then (fn [data] (on-receive-binary data conn publish))))))
-       [conn publish images on-send-text on-send-binary]))
 
     ;; Establish a WebSocket connection to the room identified by the "join"
     ;; query parameter in the URL.

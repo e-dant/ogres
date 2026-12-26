@@ -39,6 +39,9 @@
             ($ :.layout-toolbar ($ toolbar))
             ($ :.layout-players ($ players))
             ($ :.layout-panel   ($ panel/panel)))
+          (and (not host) (not= status :disconnected))
+          ($ :.layout-error
+            ($ :.layout-error-content {:role "status"} "Joining the room…"))
           (and (not host) (= status :disconnected))
           ($ :.layout-error
             ($ :.layout-error-content
@@ -58,6 +61,6 @@
                 ($ :div "Stay here and we'll keep trying to establish your connection every five seconds.")
                 ($ :nav {:style {:margin-top 16 :color "var(--color-danger-500)"}}
                   ($ :ul {:style {:display "flex" :gap 16}}
-                    ($ :li ($ :a {:href "/"} "Home"))
+                    ($ :li ($ :a {:href "./"} "Home"))
                     ($ :li ($ :a {:href "https://github.com/samcf/ogres/wiki"} "Wiki"))
                     ($ :li ($ :a {:href "https://github.com/samcf/ogres/discussions"} "Support"))))))))))

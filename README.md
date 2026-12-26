@@ -1,3 +1,11 @@
+## Hosted fork
+
+[Open Ogres](https://quizzical-instrument.com/ogres/) to host or join a game.
+On iPhone, open the invitation in Safari or enter the four-character code on
+that page. Use the same site as the host. For ogres.app v0.2.5 invitations, keep the query string and change the base URL to https://quizzical-instrument.com/ogres/play.
+
+See [deployment and Safari testing](deploy/subdirectory.md) for this fork.
+
 ![Screenshot of the Ogres app](site/web/media/ogres-media-collection.webp)
 
 ## Features

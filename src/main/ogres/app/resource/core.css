@@ -56,6 +56,10 @@ body,
   height: 100%;
 }
 
+html {
+  height: 100dvh;
+}
+
 body {
   background: var(--pattern-grid), var(--color-blues-500);
   font-size: 16px;

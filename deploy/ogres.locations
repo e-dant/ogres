@@ -1,0 +1,52 @@
+location = /ogres {
+    return 308 /ogres/$is_args$args;
+}
+
+location = /ogres/play/ {
+    return 302 /ogres/play$is_args$args;
+}
+
+location = /ogres/ws {
+    resolver 127.0.0.11 valid=10s;
+    set $ogres_backend ogres-server:8090;
+    proxy_pass http://$ogres_backend/ws$is_args$args;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Sec-WebSocket-Extensions "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 3600s;
+}
+
+location /ogres/ {
+    include /etc/nginx/mime.types;
+    root /srv/sites;
+    index index.html;
+    add_header Cache-Control "no-cache";
+    location = /ogres/play {
+        default_type text/html;
+        try_files /ogres/play.html =404;
+    }
+}
+
+# The compatibility client joins rooms on the original server.
+# WebKit can truncate large compressed binary messages (scene images).
+location = /ogres/upstream-ws {
+    resolver 127.0.0.11 valid=60s ipv6=off;
+    set $relay ogres.app;
+    proxy_pass https://$relay/ws$is_args$args;
+    proxy_ssl_server_name on;
+    proxy_ssl_name ogres.app;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    proxy_ssl_verify_depth 4;
+    proxy_http_version 1.1;
+    proxy_set_header Host ogres.app;
+    proxy_set_header Sec-WebSocket-Extensions "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+    proxy_read_timeout 3600s;
+    access_log off;
+}
