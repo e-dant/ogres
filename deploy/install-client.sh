@@ -5,6 +5,7 @@ site=/opt/sites/ogres
 mkdir -p "$site/release/latest"
 cp -R site/web/. "$site/"
 cp web/index.html "$site/play.html"
+cp web/pinch.js "$site/"
 cp web/releases.txt "$site/"
 id=$(docker create ogres-subpath)
 trap 'docker rm -v "$id" >/dev/null' EXIT

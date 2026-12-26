@@ -41,6 +41,29 @@ async function check(browser) {
   await player.locator("[name=join]").fill(code);
   await player.locator("[type=submit]").tap();
   await checkScene();
+  // Drive the same pointer sequence as a symmetric two-finger pinch.
+  const board = player.locator("svg.scene");
+  const camera = board.locator('g[transform^="scale("]').first();
+  async function pinch(from, to) {
+    await board.evaluate((svg, [from, to]) => {
+      const rect = svg.getBoundingClientRect();
+      for (const [phase, radius] of [["down", from], ["move", to], ["up", to]]) {
+        for (const id of [1, 2]) {
+          svg.dispatchEvent(new PointerEvent("pointer" + phase, {
+            bubbles: true, cancelable: true, pointerType: "touch",
+            pointerId: id, isPrimary: id === 1,
+            clientX: rect.left + rect.width / 2 + (id === 1 ? -radius : radius),
+            clientY: rect.top + rect.height / 2
+          }));
+        }
+      }
+    }, [from, to]);
+  }
+  await pinch(50, 100);
+  await board.locator('g[transform^="scale(2)"]').first().waitFor({ state: "attached" });
+  assert.match(await camera.getAttribute("transform"), /^scale\(2\)/);
+  await pinch(100, 50);
+  await board.locator('g[transform^="scale(1)"]').first().waitFor({ state: "attached" });
   await player.reload();
   await checkScene();
   await player.goto(invite);
